@@ -1,0 +1,227 @@
+
+USE ROLE ACCOUNTADMIN;
+show users;
+-- 1. Create a dedicated DE role
+CREATE ROLE IF NOT EXISTS dev_role;
+GRANT ROLE dev_role TO USER ABABHISHEKDA344;
+
+-- 2. Create a small auto-suspending warehouse
+CREATE WAREHOUSE IF NOT EXISTS WH_DE
+  WAREHOUSE_SIZE = 'XSMALL'
+  AUTO_SUSPEND = 60
+  AUTO_RESUME = TRUE;
+
+-- 3. Grant access to the warehouse and storage integration
+GRANT USAGE ON WAREHOUSE WH_DE TO ROLE dev_role;
+GRANT USAGE ON INTEGRATION SI_APBB_ADLS TO ROLE dev_role;
+
+-- Switch to DE_ROLE for your pipeline work
+USE ROLE dev_role;
+USE WAREHOUSE WH_DE;
+USE ROLE ACCOUNTADMIN;
+=====================================================================
+-- STEP 1: Storage Integration
+-- Run as ACCOUNTADMIN
+-- =====================================================================
+CREATE or replace STORAGE INTEGRATION SI_APBB_ADLS
+    TYPE = EXTERNAL_STAGE
+    STORAGE_PROVIDER = 'AZURE'
+    ENABLED = TRUE
+    AZURE_TENANT_ID = '7d721377-582d-4f5f-b66c-ed8285181221'
+STORAGE_ALLOWED_LOCATIONS = ('azure://azurestorage43.blob.core.windows.net/abhi-dev/');
+
+DESC STORAGE INTEGRATION SI_APBB_ADLS;
+
+=====================================================================
+-- STEP 2: Notification Integration
+-- Azure Storage Queue aur Snowpipe auto-ingest ke liye
+-- =====================================================================
+
+CREATE or replace NOTIFICATION INTEGRATION NI_APBB_ADLS
+    ENABLED = TRUE
+    TYPE = QUEUE
+    NOTIFICATION_PROVIDER = AZURE_STORAGE_QUEUE
+    AZURE_STORAGE_QUEUE_PRIMARY_URI =       'https://azurestorage43.queue.core.windows.net/azure-snowpipe-que'
+    AZURE_TENANT_ID = '7d721377-582d-4f5f-b66c-ed8285181221';
+
+DESC NOTIFICATION INTEGRATION NI_APBB_ADLS;
+
+=====================================================================
+-- STEP 3: Landing Schema aur CSV File Format
+-- =====================================================================
+
+CREATE SCHEMA IF NOT EXISTS APBB_BANK.LANDING;
+
+CREATE or replace FILE FORMAT APBB_BANK.LANDING.FORMAT_CSV_HEADER
+    TYPE = CSV
+    PARSE_HEADER = TRUE
+    FIELD_DELIMITER = ','
+    FIELD_OPTIONALLY_ENCLOSED_BY = '"'
+    NULL_IF = ('', 'NULL', 'null')
+    EMPTY_FIELD_AS_NULL = TRUE
+    TRIM_SPACE = TRUE
+    ERROR_ON_COLUMN_COUNT_MISMATCH = FALSE;
+
+=====================================================================
+-- STEP 4: External Stage
+-- =====================================================================
+
+CREATE or replace STAGE APBB_BANK.LANDING.STG_ADLS_BFSI
+    URL = 'azure://azurestorage43.blob.core.windows.net/abhi-dev/bfsi/'
+    STORAGE_INTEGRATION = SI_APBB_ADLS
+    FILE_FORMAT = APBB_BANK.LANDING.FORMAT_CSV_HEADER;
+
+--=======================================
+-- CREATE TABLE IF NOT EXISTS APBB_BANK.LANDING.SNOWPIPE_CONFIG (
+--     SOURCE_STAGE  VARCHAR(256),
+--     SOURCE_FOLDER VARCHAR(128),
+--     TARGET_TABLE  VARCHAR(256),
+--     IS_ACTIVE     BOOLEAN DEFAULT TRUE
+-- );
+
+-- INSERT INTO APBB_BANK.LANDING.SNOWPIPE_CONFIG
+-- VALUES
+-- (
+--     '@APBB_BANK.LANDING.STG_ADLS_BFSI',
+--     'atm_transaction_wide/',
+--     'APBB_BANK.LANDING.ATM_TRANSACTION_WIDE',
+--     TRUE
+-- ),
+-- (
+--     '@APBB_BANK.LANDING.STG_ADLS_BFSI',
+--     'npci_settlement_wide/',
+--     'APBB_BANK.LANDING.NPCI_SETTLEMENT_WIDE',
+--     TRUE
+-- ),
+-- (
+--     '@APBB_BANK.LANDING.STG_ADLS_BFSI',
+--     'loan_installment_wide/',
+--     'APBB_BANK.LANDING.LOAN_INSTALLMENT_WIDE',
+--     TRUE
+-- ),
+-- (
+--     '@APBB_BANK.LANDING.STG_ADLS_BFSI',
+--     'cbs_transaction_wide/',
+--     'APBB_BANK.LANDING.CBS_TRANSACTION_WIDE',
+--     TRUE
+-- );
+
+-- SELECT * FROM APBB_BANK.LANDING.SNOWPIPE_CONFIG;
+--this is dyanamic way or creatin from config tale-- 
+--EXECUTE IMMEDIATE $$
+-- DECLARE
+--     pipe_sql STRING;
+
+--     c CURSOR FOR
+--         SELECT SOURCE_FOLDER, TARGET_TABLE
+--         FROM APBB_BANK.LANDING.ADLS_TO_LANDING_CONFIG
+--         WHERE IS_ACTIVE = TRUE;
+
+-- BEGIN
+--     FOR r IN c DO
+
+--         pipe_sql := '
+--             CREATE PIPE IF NOT EXISTS APBB_BANK.LANDING.PIPE_AUTO_<TABLE>
+--             AUTO_INGEST = TRUE
+--             INTEGRATION = ''NI_APBB_ADLS''
+--             AS
+--             COPY INTO APBB_BANK.LANDING.<TABLE>
+--             FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/<FOLDER>/
+--             FILE_FORMAT = (
+--                 FORMAT_NAME = ''APBB_BANK.LANDING.FORMAT_CSV_HEADER''
+--             )
+--             MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+--             PATTERN = ''.*[.]csv$''
+--             ON_ERROR = ''CONTINUE''
+--         ';
+
+--         pipe_sql := REPLACE(pipe_sql, '<TABLE>', UPPER(TRIM(r.TARGET_TABLE)));
+--         pipe_sql := REPLACE(pipe_sql, '<FOLDER>', TRIM(r.SOURCE_FOLDER, '/'));
+
+--         EXECUTE IMMEDIATE :pipe_sql;
+
+--     END FOR;
+
+--     RETURN 'Done';
+-- END;
+-- $$;
+--================================================
+--STEP 5 CREATE SNOWPIE TO COPY DATA FROM ST---
+-- 1. ATM TRANSACTION SNOWPIPE
+
+CREATE or replace PIPE APBB_BANK.LANDING.PIPE_ATM_TRANSACTION
+AUTO_INGEST = TRUE
+INTEGRATION = 'NI_APBB_ADLS'
+AS
+COPY INTO APBB_BANK.LANDING.ATM_TRANSACTION_WIDE
+FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/atm_transaction_wide/
+FILE_FORMAT = (FORMAT_NAME = 'APBB_BANK.LANDING.FORMAT_CSV_HEADER')
+MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+PATTERN = '.*[.]csv$'
+ON_ERROR = 'CONTINUE';
+
+
+-- 2. NPCI SETTLEMENT SNOWPIPE
+
+CREATE or replace PIPE  APBB_BANK.LANDING.PIPE_NPCI_SETTLEMENT
+AUTO_INGEST = TRUE
+INTEGRATION = 'NI_APBB_ADLS'
+AS
+COPY INTO APBB_BANK.LANDING.NPCI_SETTLEMENT_WIDE
+FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/npci_settlement_wide/
+FILE_FORMAT = (FORMAT_NAME = 'APBB_BANK.LANDING.FORMAT_CSV_HEADER')
+MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+PATTERN = '.*[.]csv$'
+ON_ERROR = 'CONTINUE';
+
+
+-- 3. LOAN INSTALLMENT SNOWPIPE
+
+CREATE or replace PIPE  APBB_BANK.LANDING.PIPE_LOAN_INSTALLMENT
+AUTO_INGEST = TRUE
+INTEGRATION = 'NI_APBB_ADLS'
+AS
+COPY INTO APBB_BANK.LANDING.LOAN_INSTALLMENT_WIDE
+FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/loan_installment_wide/
+FILE_FORMAT = (FORMAT_NAME = 'APBB_BANK.LANDING.FORMAT_CSV_HEADER')
+MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+PATTERN = '.*[.]csv$'
+ON_ERROR = 'CONTINUE';
+
+
+-- 4. CBS TRANSACTION SNOWPIPE
+
+CREATE or replace PIPE APBB_BANK.LANDING.PIPE_CBS_TRANSACTION
+AUTO_INGEST = TRUE
+INTEGRATION = 'NI_APBB_ADLS'
+AS
+COPY INTO APBB_BANK.LANDING.CBS_TRANSACTION_WIDE
+FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/cbs_transaction_wide/
+FILE_FORMAT = (FORMAT_NAME = 'APBB_BANK.LANDING.FORMAT_CSV_HEADER')
+MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+PATTERN = '.*[.]csv$'
+ON_ERROR = 'CONTINUE';
+
+
+-- VERIFY ALL SNOWPIPES
+WITH PIPE_STATUS AS (
+    SELECT 'ATM' AS PIPE_NAME,
+    SYSTEM$PIPE_STATUS('APBB_BANK.LANDING.PIPE_ATM_TRANSACTION') AS STATUS
+    UNION ALL
+    SELECT 'NPCI',
+    SYSTEM$PIPE_STATUS('APBB_BANK.LANDING.PIPE_NPCI_SETTLEMENT')
+    UNION ALL
+  SELECT 'LOAN',
+    SYSTEM$PIPE_STATUS('APBB_BANK.LANDING.PIPE_LOAN_INSTALLMENT')
+    UNION ALL
+    SELECT 'CBS',
+    SYSTEM$PIPE_STATUS('APBB_BANK.LANDING.PIPE_CBS_TRANSACTION')
+)
+SELECT
+    PIPE_NAME,
+    JSON_EXTRACT_PATH_TEXT(STATUS, 'executionState') AS EXECUTION_STATE,
+    JSON_EXTRACT_PATH_TEXT(STATUS, 'pendingFileCount') AS PENDING_FILES,
+    JSON_EXTRACT_PATH_TEXT(STATUS, 'lastIngestedFilePath') AS LAST_FILE,
+    JSON_EXTRACT_PATH_TEXT(STATUS, 'lastIngestedTimestamp') AS LAST_INGESTED,
+    JSON_EXTRACT_PATH_TEXT(STATUS, 'lastReceivedMessageTimestamp') AS LAST_MESSAGE
+FROM PIPE_STATUS;
