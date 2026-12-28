@@ -47,7 +47,7 @@ CREATE OR REPLACE TABLE APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL (
     merchant_name VARCHAR(128), merchant_mcc VARCHAR(32), merchant_category VARCHAR(64),
     merchant_city VARCHAR(64),
 
-    -- Bronze Metadata
+    -- Metadata
     sys_batch_id VARCHAR(64), sys_source_system VARCHAR(128),
     sys_source_file_name VARCHAR(256), sys_record_hash VARCHAR(64),
     sys_ingested_at TIMESTAMP_NTZ(3),
@@ -61,11 +61,6 @@ CREATE OR REPLACE TABLE APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL (
     sys_source_table VARCHAR,
     sys_validation_view VARCHAR,
 
-    -- Stream Metadata
-    METADATA$ACTION VARCHAR,
-    METADATA$ISUPDATE BOOLEAN,
-    METADATA$ROW_ID VARCHAR,
-
     -- Task and Processing Metadata
     sys_processed_at TIMESTAMP_LTZ,
     sys_processed_by VARCHAR,
@@ -73,7 +68,10 @@ CREATE OR REPLACE TABLE APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL (
     sys_warehouse VARCHAR,
     sys_task_name VARCHAR,
     sys_task_run_id VARCHAR,
-    sys_scheduled_at TIMESTAMP_LTZ
+    sys_scheduled_at TIMESTAMP_LTZ,
+     METADATA$ACTION VARCHAR,
+    METADATA$ISUPDATE BOOLEAN,
+    METADATA$ROW_ID VARCHAR,
 );
 --====================================================
 ------------------create quarantine tale--------------======================================================
@@ -150,11 +148,14 @@ CREATE or replace TABLE  APBB_BANK.Qurantine.CBS_TRANSACTION_QUARANTINE (
     customer_since_original           VARCHAR,
     invalid_reason                    VARCHAR,
     status_record                     VARCHAR,
-    quarantine_processed_at           TIMESTAMP_LTZ
+    quarantine_processed_at           TIMESTAMP_LTZ,
+     METADATA$ACTION VARCHAR,
+    METADATA$ISUPDATE BOOLEAN,
+    METADATA$ROW_ID VARCHAR,
 );
 
 ---==========================================
-------------create scd custoer gold table ----------------
+------------create scd custommmer gold table ----------------
 --==========================================
 
 create or replace table apbb_bank.gold.dim_customer_scd2 (
@@ -169,13 +170,12 @@ customer_address_line1 varchar(256), customer_city varchar(64),
 customer_state varchar(32), customer_postal_code varchar(16),
 customer_since date, attr_hash varchar(64),
 valid_from timestamp_ntz(3), valid_to timestamp_ntz(3),
-    -- Stream Metadata
-    METADATA$ACTION VARCHAR,
-    METADATA$ISUPDATE BOOLEAN,
-    METADATA$ROW_ID VARCHAR,
 is_active boolean, sys_batch_id varchar(64),
 sys_source_system varchar(128), sys_ingested_at timestamp_ntz(3),
-sys_updated_at timestamp_ntz(3)
+sys_updated_at timestamp_ntz(3),
+ METADATA$ACTION VARCHAR,
+    METADATA$ISUPDATE BOOLEAN,
+    METADATA$ROW_ID VARCHAR,
 );
 
 --===============================================
@@ -190,14 +190,13 @@ create or replace table apbb_bank.gold.dim_branch (
     branch_city varchar(64),
     branch_state varchar(64),
     branch_region varchar(64),
-        -- Stream Metadata
-    METADATA$ACTION VARCHAR,
-    METADATA$ISUPDATE BOOLEAN,
-    METADATA$ROW_ID VARCHAR,
     sys_batch_id varchar(64),
     sys_source_system varchar(128),
     sys_ingested_at timestamp_ntz(3),
-    sys_updated_at timestamp_ntz(3)
+    sys_updated_at timestamp_ntz(3),
+     METADATA$ACTION VARCHAR,
+    METADATA$ISUPDATE BOOLEAN,
+    METADATA$ROW_ID VARCHAR,
 );
 
 --===============================================
@@ -225,17 +224,14 @@ CREATE OR REPLACE TABLE apbb_bank.gold.fact_cbs_transaction (
     source_sequence number(38,0),
     fee_amount number(19,6),
     tax_amount number(19,6),
-
     customer_sk varchar(64),
     branch_sk varchar(64),
-
     customer_id varchar(32),
     account_id varchar(32),
     account_number_masked varchar(64),
     account_type varchar(32),
     account_status varchar(32),
     account_open_date date,
-
     product_code varchar(32),
     product_name varchar(128),
     product_category varchar(64),
@@ -263,7 +259,10 @@ CREATE OR REPLACE TABLE apbb_bank.gold.fact_cbs_transaction (
         references apbb_bank.gold.dim_customer_scd2(customer_sk),
 
     foreign key (branch_sk)
-        references apbb_bank.gold.dim_branch(branch_sk)
+        references apbb_bank.gold.dim_branch(branch_sk),
+         METADATA$ACTION VARCHAR,
+    METADATA$ISUPDATE BOOLEAN,
+    METADATA$ROW_ID VARCHAR,
 );
 
 

@@ -1,61 +1,39 @@
-create or replace stream  apbb_bank.gold.stm_cbs_branch
-    on table apbb_bank.silver.cbs_transaction_wide_sil
-    show_initial_rows = true;
-
-create or replace task apbb_bank.gold.tsk_dim_branch
-    warehouse = compute_wh
-    after apbb_bank.gold.tsk_cbs_silver
-    when system$stream_has_data('apbb_bank.gold.stm_cbs_branch')
-as
-merge into apbb_bank.gold.dim_branch as target_branch
-using (
-    select upper(trim(branch_code)) as branch_code,
-           branch_name,
-           upper(trim(branch_ifsc)) as branch_ifsc,
-           branch_city,
-           branch_state,
-           branch_region,
-           sys_batch_id,
-           sys_source_system,
-           sys_ingested_at
-    from apbb_bank.gold.stm_cbs_branch
-    where metadata$action = 'INSERT'
-      and nullif(trim(branch_code), '') is not null
-      and nullif(trim(branch_ifsc), '') is not null
-    qualify row_number() over (
-        partition by upper(trim(branch_code)), upper(trim(branch_ifsc))
-        order by transaction_ts desc nulls last,
-                 sys_ingested_at desc nulls last,
-                 transaction_id desc nulls last
-    ) = 1
-) as source_branch
-on  target_branch.branch_code = source_branch.branch_code
-and target_branch.branch_ifsc = source_branch.branch_ifsc
-
-when not matched then insert (
-    branch_sk,
-    branch_code,
+-- 1. Create Branch Dynamic Table
+CREATE OR REPLACE DYNAMIC TABLE APBB_BANK.GOLD.DT_DIM_BRANCH
+TARGET_LAG = '1 MINUTE'
+WAREHOUSE = COMPUTE_WH
+REFRESH_MODE = INCREMENTAL
+AS
+SELECT
+    SHA2(
+        UPPER(TRIM(branch_code)) || '|' ||
+        UPPER(TRIM(branch_ifsc)), 256
+    ) AS branch_sk,
+    UPPER(TRIM(branch_code)) AS branch_code,
     branch_name,
-    branch_ifsc,
+    UPPER(TRIM(branch_ifsc)) AS branch_ifsc,
     branch_city,
     branch_state,
     branch_region,
     sys_batch_id,
     sys_source_system,
-    sys_ingested_at,
-    sys_updated_at
-) values (
-    sha2(source_branch.branch_code || '|' || source_branch.branch_ifsc, 256),
-    source_branch.branch_code,
-    source_branch.branch_name,
-    source_branch.branch_ifsc,
-    source_branch.branch_city,
-    source_branch.branch_state,
-    source_branch.branch_region,
-    source_branch.sys_batch_id,
-    source_branch.sys_source_system,
-    source_branch.sys_ingested_at,
-    current_timestamp()::timestamp_ntz(3)
-);
+    sys_ingested_at
+FROM APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL
+WHERE NULLIF(TRIM(branch_code), '') IS NOT NULL
+AND NULLIF(TRIM(branch_ifsc), '') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY
+        UPPER(TRIM(branch_code)),
+        UPPER(TRIM(branch_ifsc))
+    ORDER BY
+        transaction_ts DESC NULLS LAST,
+        sys_ingested_at DESC NULLS LAST,
+        transaction_id DESC NULLS LAST
+) = 1;
 
-alter task apbb_bank.gold.tsk_dim_branch resume
+-- 2. Validate Branch Dynamic Table
+SELECT *
+FROM APBB_BANK.GOLD.DT_DIM_BRANCH;
+
+-- 3. Check Dynamic Table Status
+SHOW DYNAMIC TABLES IN SCHEMA APBB_BANK.GOLD;

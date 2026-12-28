@@ -81,25 +81,21 @@ WITH cleaned AS (
 ),
 
 validated AS (
-    SELECT *,
-        ARRAY_CONSTRUCT_COMPACT(
-            IFF(transaction_id IS NULL,'missing transaction_id',NULL),
-            IFF(transaction_ts IS NULL,'invalid transaction_ts',NULL),
-            IFF(amount IS NULL,'invalid amount',NULL),
-            IFF(debit_credit IS NULL,'missing debit_credit',NULL),
-            IFF(status IS NULL,'missing status',NULL),
-            IFF(account_id IS NULL,'missing account_id',NULL)
-        ) AS validation_errors
-    FROM cleaned
-)
-
 SELECT *,
-    NULLIF(ARRAY_TO_STRING(validation_errors,' | '),'') AS validation_error,
-    ARRAY_SIZE(validation_errors) AS sys_validation_error_count,
-    IFF(ARRAY_SIZE(validation_errors)=0,'valid','invalid') AS status_record,
-    '1.0' AS sys_validation_rule_version,
-    'APBB_BANK' AS sys_source_database,
-    'BRONZE' AS sys_source_schema,
-    'CBS_TRANSACTION_WIDE' AS sys_source_table,
-    'VW_CBS_VALIDATION' AS sys_validation_view
+CASE WHEN transaction_id IS NULL THEN 'missing transaction_id' END AS error_transaction_id,
+CASE WHEN transaction_ts IS NULL THEN 'invalid transaction_ts' END AS error_transaction_ts,
+CASE WHEN amount IS NULL THEN 'invalid amount' END AS error_amount,
+CASE WHEN debit_credit IS NULL THEN 'missing debit_credit' END AS error_debit_credit,
+CASE WHEN status IS NULL THEN 'missing status' END AS error_status,
+CASE WHEN account_id IS NULL THEN 'missing account_id' END AS error_account_id
+FROM cleaned
+)
+SELECT *,
+CONCAT_WS(' | ', error_transaction_id, error_transaction_ts, error_amount, error_debit_credit, error_status, error_account_id) AS validation_error,
+CASE WHEN transaction_id IS NULL OR transaction_ts IS NULL OR amount IS NULL OR debit_credit IS NULL OR status IS NULL OR account_id IS NULL THEN 'invalid' ELSE 'valid' END AS status_record,
+'1.0' AS sys_validation_rule_version,
+'APBB_BANK' AS sys_source_database,
+'BRONZE' AS sys_source_schema,
+'CBS_TRANSACTION_WIDE' AS sys_source_table,
+'VW_CBS_VALIDATION' AS sys_validation_view
 FROM validated;
