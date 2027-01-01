@@ -260,8 +260,8 @@ CREATE OR REPLACE TABLE APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE (
     status_record VARCHAR,
     quarantine_processed_at TIMESTAMP_LTZ,
     REPROCESS_STATUS VARCHAR(20) DEFAULT 'PENDING',
-    REPROCESS_BATCH_ID,
-     STREAM_ACTION VARCHAR(10),
+    REPROCESS_BATCH_ID VARCHAR(64),
+    STREAM_ACTION VARCHAR(10),
     STREAM_ISUPDATE BOOLEAN,
     STREAM_ROW_ID VARCHAR(64)
 );
@@ -358,30 +358,28 @@ CREATE OR REPLACE TABLE apbb_bank.gold.fact_cbs_transaction (
     merchant_mcc varchar(16),
     merchant_category varchar(64),
     merchant_city varchar(64),
-    sys_batch_id varchar(64),
-    sys_source_system varchar(128),
-    sys_ingested_at timestamp_ntz(3),
-    sys_updated_at timestamp_ntz(3),
-    foreign key (customer_sk)
-        references apbb_bank.gold.dim_customer_scd2(customer_sk),
-    foreign key (branch_sk)
-        references apbb_bank.gold.dim_branch(branch_sk),
-         METADATA$ACTION VARCHAR,
-    METADATA$ISUPDATE BOOLEAN,
-    METADATA$ROW_ID VARCHAR
+    sql sys_batch_id VARCHAR(64),
+sys_source_system VARCHAR(128),
+sys_ingested_at TIMESTAMP_NTZ(3),
+sys_updated_at TIMESTAMP_NTZ(3),
+METADATA$ACTION VARCHAR,
+METADATA$ISUPDATE BOOLEAN,
+METADATA$ROW_ID VARCHAR,
+FOREIGN KEY (customer_sk) REFERENCES APBB_BANK.GOLD.DIM_CUSTOMER_SCD2(CUSTOMER_SK),
+FOREIGN KEY (branch_sk) REFERENCES APBB_BANK.GOLD
 );
 
 
 
 
 -------truncate table for fresh load----
-truncate table APBB_BANK.LANDING.CBS_TRANSACTION_WIDE;
-truncate table apbb_bank.bronze.cbs_transaction_wide;
-truncate table APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL;
-truncate table APBB_BANK.Qurantine.CBS_TRANSACTION_QUARANTINE;
-truncate table apbb_bank.gold.dim_customer_scd2;
-truncate table apbb_bank.gold.dim_branch;
-truncate table apbb_bank.gold.fact_cbs_transaction ;
+-- truncate table APBB_BANK.LANDING.CBS_TRANSACTION_WIDE;
+-- truncate table apbb_bank.bronze.cbs_transaction_wide;
+-- truncate table APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL;
+-- truncate table APBB_BANK.Qurantine.CBS_TRANSACTION_QUARANTINE;
+-- truncate table apbb_bank.gold.dim_customer_scd2;
+-- truncate table apbb_bank.gold.dim_branch;
+-- truncate table apbb_bank.gold.fact_cbs_transaction ;
 
 
 -------------------------------------------------------------------

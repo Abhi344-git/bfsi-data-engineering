@@ -1,165 +1,224 @@
+
 CREATE SCHEMA IF NOT EXISTS APBB_BANK.INTERMEDIATE;
 
+-- 1. CLEANED VIEW
+CREATE OR REPLACE VIEW APBB_BANK.INTERMEDIATE.VW_CBS_CLEANED AS
+SELECT
+    OBJECT_CONSTRUCT_KEEP_NULL(*) AS ORIGINAL_RECORD,
+    NULLIF(TRIM(TRANSACTION_ID::STRING),'') AS TRANSACTION_ID,
+    TRY_TO_TIMESTAMP_NTZ(TRIM(TRANSACTION_TS::STRING)) AS TRANSACTION_TS,
+    TRY_TO_DATE(TRIM(VALUE_DATE::STRING)) AS VALUE_DATE,
+    NULLIF(UPPER(TRIM(TXN_TYPE::STRING)),'') AS TXN_TYPE,
+    NULLIF(UPPER(TRIM(DEBIT_CREDIT::STRING)),'') AS DEBIT_CREDIT,
+    TRY_TO_DECIMAL(TRIM(AMOUNT::STRING),19,6) AS AMOUNT,
+    NULLIF(UPPER(TRIM(CURRENCY_CODE::STRING)),'') AS CURRENCY_CODE,
+    NULLIF(UPPER(TRIM(CHANNEL_CODE::STRING)),'') AS CHANNEL_CODE,
+    NULLIF(TRIM(COUNTERPARTY::STRING),'') AS COUNTERPARTY,
+    NULLIF(TRIM(DESCRIPTION::STRING),'') AS DESCRIPTION,
+    NULLIF(TRIM(REFERENCE_NO::STRING),'') AS REFERENCE_NO,
+    NULLIF(UPPER(TRIM(STATUS::STRING)),'') AS STATUS,
+    TRY_TO_DECIMAL(TRIM(BALANCE_AFTER::STRING),19,6) AS BALANCE_AFTER,
+    TRY_TO_NUMBER(TRIM(SOURCE_SEQUENCE::STRING),38,0) AS SOURCE_SEQUENCE,
+    TRY_TO_DECIMAL(TRIM(FEE_AMOUNT::STRING),19,6) AS FEE_AMOUNT,
+    TRY_TO_DECIMAL(TRIM(TAX_AMOUNT::STRING),19,6) AS TAX_AMOUNT,
+    NULLIF(TRIM(ACCOUNT_ID::STRING),'') AS ACCOUNT_ID,
+    NULLIF(TRIM(ACCOUNT_NUMBER_MASKED::STRING),'') AS ACCOUNT_NUMBER_MASKED,
+    NULLIF(INITCAP(TRIM(ACCOUNT_TYPE::STRING)),'') AS ACCOUNT_TYPE,
+    NULLIF(INITCAP(TRIM(ACCOUNT_STATUS::STRING)),'') AS ACCOUNT_STATUS,
+    TRY_TO_DATE(TRIM(ACCOUNT_OPEN_DATE::STRING)) AS ACCOUNT_OPEN_DATE,
+    NULLIF(UPPER(TRIM(PRODUCT_CODE::STRING)),'') AS PRODUCT_CODE,
+    NULLIF(INITCAP(TRIM(PRODUCT_NAME::STRING)),'') AS PRODUCT_NAME,
+    NULLIF(INITCAP(TRIM(PRODUCT_CATEGORY::STRING)),'') AS PRODUCT_CATEGORY,
+    NULLIF(INITCAP(TRIM(PRODUCT_TYPE::STRING)),'') AS PRODUCT_TYPE,
+    NULLIF(UPPER(TRIM(BRANCH_CODE::STRING)),'') AS BRANCH_CODE,
+    NULLIF(INITCAP(TRIM(BRANCH_NAME::STRING)),'') AS BRANCH_NAME,
+    NULLIF(UPPER(TRIM(BRANCH_IFSC::STRING)),'') AS BRANCH_IFSC,
+    NULLIF(INITCAP(TRIM(BRANCH_CITY::STRING)),'') AS BRANCH_CITY,
+    NULLIF(UPPER(TRIM(BRANCH_STATE::STRING)),'') AS BRANCH_STATE,
+    NULLIF(INITCAP(TRIM(BRANCH_REGION::STRING)),'') AS BRANCH_REGION,
+    NULLIF(TRIM(CUSTOMER_ID::STRING),'') AS CUSTOMER_ID,
+    NULLIF(INITCAP(TRIM(CUSTOMER_NAME::STRING)),'') AS CUSTOMER_NAME,
+    NULLIF(UPPER(TRIM(CUSTOMER_GENDER::STRING)),'') AS CUSTOMER_GENDER,
+    TRY_TO_DATE(TRIM(CUSTOMER_DOB::STRING)) AS CUSTOMER_DOB,
+    NULLIF(UPPER(TRIM(CUSTOMER_PAN_MASKED::STRING)),'') AS CUSTOMER_PAN_MASKED,
+    NULLIF(INITCAP(TRIM(CUSTOMER_OCCUPATION::STRING)),'') AS CUSTOMER_OCCUPATION,
+    TRY_TO_DECIMAL(TRIM(CUSTOMER_ANNUAL_INCOME::STRING),19,6) AS CUSTOMER_ANNUAL_INCOME,
+    NULLIF(UPPER(TRIM(CUSTOMER_SEGMENT::STRING)),'') AS CUSTOMER_SEGMENT,
+    NULLIF(UPPER(TRIM(CUSTOMER_RISK_RATING::STRING)),'') AS CUSTOMER_RISK_RATING,
+    NULLIF(UPPER(TRIM(CUSTOMER_KYC_STATUS::STRING)),'') AS CUSTOMER_KYC_STATUS,
+    NULLIF(TRIM(CUSTOMER_MOBILE::STRING),'') AS CUSTOMER_MOBILE,
+    NULLIF(LOWER(TRIM(CUSTOMER_EMAIL::STRING)),'') AS CUSTOMER_EMAIL,
+    NULLIF(TRIM(CUSTOMER_ADDRESS_LINE1::STRING),'') AS CUSTOMER_ADDRESS_LINE1,
+    NULLIF(INITCAP(TRIM(CUSTOMER_CITY::STRING)),'') AS CUSTOMER_CITY,
+    NULLIF(UPPER(TRIM(CUSTOMER_STATE::STRING)),'') AS CUSTOMER_STATE,
+    NULLIF(TRIM(CUSTOMER_POSTAL_CODE::STRING),'') AS CUSTOMER_POSTAL_CODE,
+    TRY_TO_DATE(TRIM(CUSTOMER_SINCE::STRING)) AS CUSTOMER_SINCE,
+    NULLIF(TRIM(MERCHANT_ID::STRING),'') AS MERCHANT_ID,
+    NULLIF(INITCAP(TRIM(MERCHANT_NAME::STRING)),'') AS MERCHANT_NAME,
+    NULLIF(TRIM(MERCHANT_MCC::STRING),'') AS MERCHANT_MCC,
+    NULLIF(INITCAP(TRIM(MERCHANT_CATEGORY::STRING)),'') AS MERCHANT_CATEGORY,
+    NULLIF(INITCAP(TRIM(MERCHANT_CITY::STRING)),'') AS MERCHANT_CITY,
+    NULLIF(TRIM(SYS_BATCH_ID::STRING),'') AS SYS_BATCH_ID,
+    NULLIF(TRIM(SYS_SOURCE_SYSTEM::STRING),'') AS SYS_SOURCE_SYSTEM,
+    NULLIF(TRIM(SYS_SOURCE_FILE_NAME::STRING),'') AS SYS_SOURCE_FILE_NAME,
+    NULLIF(TRIM(SYS_RECORD_HASH::STRING),'') AS SYS_RECORD_HASH,
+    TRY_TO_TIMESTAMP_NTZ(TRIM(SYS_INGESTED_AT::STRING)) AS SYS_INGESTED_AT
+FROM APBB_BANK.BRONZE.CBS_TRANSACTION_WIDE;
+
+-- 2. DATA QUALITY + BUSINESS VALIDATION
 CREATE OR REPLACE VIEW APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION AS
-WITH cleaned AS (
-    SELECT
-        OBJECT_CONSTRUCT_KEEP_NULL(*) AS original_record,
-
-        -- Transaction Details
-        NULLIF(TRIM(transaction_id::STRING),'') AS transaction_id,
-        TRY_TO_TIMESTAMP_NTZ(TRIM(transaction_ts::STRING)) AS transaction_ts,
-        TRY_TO_DATE(TRIM(value_date::STRING)) AS value_date,
-        NULLIF(UPPER(TRIM(txn_type::STRING)),'') AS txn_type,
-        NULLIF(UPPER(TRIM(debit_credit::STRING)),'') AS debit_credit,
-        TRY_TO_DECIMAL(TRIM(amount::STRING),19,6) AS amount,
-        NULLIF(UPPER(TRIM(currency_code::STRING)),'') AS currency_code,
-        NULLIF(UPPER(TRIM(channel_code::STRING)),'') AS channel_code,
-        NULLIF(TRIM(counterparty::STRING),'') AS counterparty,
-        NULLIF(TRIM(description::STRING),'') AS description,
-        NULLIF(TRIM(reference_no::STRING),'') AS reference_no,
-        NULLIF(UPPER(TRIM(status::STRING)),'') AS status,
-        TRY_TO_DECIMAL(TRIM(balance_after::STRING),19,6) AS balance_after,
-        TRY_TO_NUMBER(TRIM(source_sequence::STRING),38,0) AS source_sequence,
-        TRY_TO_DECIMAL(TRIM(fee_amount::STRING),19,6) AS fee_amount,
-        TRY_TO_DECIMAL(TRIM(tax_amount::STRING),19,6) AS tax_amount,
-
-        -- Account Details
-        NULLIF(TRIM(account_id::STRING),'') AS account_id,
-        NULLIF(TRIM(account_number_masked::STRING),'') AS account_number_masked,
-        NULLIF(INITCAP(TRIM(account_type::STRING)),'') AS account_type,
-        NULLIF(INITCAP(TRIM(account_status::STRING)),'') AS account_status,
-        TRY_TO_DATE(TRIM(account_open_date::STRING)) AS account_open_date,
-
-        -- Product Details
-        NULLIF(UPPER(TRIM(product_code::STRING)),'') AS product_code,
-        NULLIF(INITCAP(TRIM(product_name::STRING)),'') AS product_name,
-        NULLIF(INITCAP(TRIM(product_category::STRING)),'') AS product_category,
-        NULLIF(INITCAP(TRIM(product_type::STRING)),'') AS product_type,
-
-        -- Branch Details
-        NULLIF(UPPER(TRIM(branch_code::STRING)),'') AS branch_code,
-        NULLIF(INITCAP(TRIM(branch_name::STRING)),'') AS branch_name,
-        NULLIF(UPPER(TRIM(branch_ifsc::STRING)),'') AS branch_ifsc,
-        NULLIF(INITCAP(TRIM(branch_city::STRING)),'') AS branch_city,
-        NULLIF(UPPER(TRIM(branch_state::STRING)),'') AS branch_state,
-        NULLIF(INITCAP(TRIM(branch_region::STRING)),'') AS branch_region,
-
-        -- Customer Details
-        NULLIF(TRIM(customer_id::STRING),'') AS customer_id,
-        NULLIF(INITCAP(TRIM(customer_name::STRING)),'') AS customer_name,
-        NULLIF(UPPER(TRIM(customer_gender::STRING)),'') AS customer_gender,
-        TRY_TO_DATE(TRIM(customer_dob::STRING)) AS customer_dob,
-        NULLIF(UPPER(TRIM(customer_pan_masked::STRING)),'') AS customer_pan_masked,
-        NULLIF(INITCAP(TRIM(customer_occupation::STRING)),'') AS customer_occupation,
-        TRY_TO_DECIMAL(TRIM(customer_annual_income::STRING),19,6) AS customer_annual_income,
-        NULLIF(UPPER(TRIM(customer_segment::STRING)),'') AS customer_segment,
-        NULLIF(UPPER(TRIM(customer_risk_rating::STRING)),'') AS customer_risk_rating,
-        NULLIF(UPPER(TRIM(customer_kyc_status::STRING)),'') AS customer_kyc_status,
-        NULLIF(TRIM(customer_mobile::STRING),'') AS customer_mobile,
-        NULLIF(LOWER(TRIM(customer_email::STRING)),'') AS customer_email,
-        NULLIF(TRIM(customer_address_line1::STRING),'') AS customer_address_line1,
-        NULLIF(INITCAP(TRIM(customer_city::STRING)),'') AS customer_city,
-        NULLIF(UPPER(TRIM(customer_state::STRING)),'') AS customer_state,
-        NULLIF(TRIM(customer_postal_code::STRING),'') AS customer_postal_code,
-        TRY_TO_DATE(TRIM(customer_since::STRING)) AS customer_since,
-
-        -- Merchant Details
-        NULLIF(TRIM(merchant_id::STRING),'') AS merchant_id,
-        NULLIF(INITCAP(TRIM(merchant_name::STRING)),'') AS merchant_name,
-        NULLIF(TRIM(merchant_mcc::STRING),'') AS merchant_mcc,
-        NULLIF(INITCAP(TRIM(merchant_category::STRING)),'') AS merchant_category,
-        NULLIF(INITCAP(TRIM(merchant_city::STRING)),'') AS merchant_city,
-
-        -- Bronze Metadata
-        NULLIF(TRIM(sys_batch_id::STRING),'') AS sys_batch_id,
-        NULLIF(TRIM(sys_source_system::STRING),'') AS sys_source_system,
-        NULLIF(TRIM(sys_source_file_name::STRING),'') AS sys_source_file_name,
-        NULLIF(TRIM(sys_record_hash::STRING),'') AS sys_record_hash,
-        TRY_TO_TIMESTAMP_NTZ(TRIM(sys_ingested_at::STRING)) AS sys_ingested_at
-
-    FROM APBB_BANK.BRONZE.CBS_TRANSACTION_WIDE
-),
-
-validated AS (
+WITH validated AS (
     SELECT *,
         ARRAY_CONSTRUCT_COMPACT(
-            IFF(transaction_id IS NULL,'missing transaction_id',NULL),
-            IFF(transaction_ts IS NULL,'invalid transaction_ts',NULL),
-            IFF(amount IS NULL,'invalid amount',NULL),
-            IFF(debit_credit IS NULL,'missing debit_credit',NULL),
-            IFF(status IS NULL,'missing status',NULL),
-            IFF(account_id IS NULL,'missing account_id',NULL)
-        ) AS validation_errors
-    FROM cleaned
+            IFF(TRANSACTION_ID IS NULL,'missing transaction_id',NULL),
+            IFF(TRANSACTION_TS IS NULL,'missing or invalid transaction_ts',NULL),
+            IFF(VALUE_DATE IS NULL,'missing or invalid value_date',NULL),
+            IFF(TXN_TYPE IS NULL,'missing txn_type',NULL),
+            IFF(DEBIT_CREDIT IS NULL,'missing debit_credit',NULL),
+            IFF(AMOUNT IS NULL,'missing or invalid amount',NULL),
+            IFF(CURRENCY_CODE IS NULL,'missing currency_code',NULL),
+            IFF(CHANNEL_CODE IS NULL,'missing channel_code',NULL),
+            IFF(STATUS IS NULL,'missing status',NULL),
+            IFF(BALANCE_AFTER IS NULL,'missing or invalid balance_after',NULL),
+            IFF(SOURCE_SEQUENCE IS NULL,'missing or invalid source_sequence',NULL),
+            IFF(ACCOUNT_ID IS NULL,'missing account_id',NULL),
+            IFF(ACCOUNT_OPEN_DATE IS NULL,'missing or invalid account_open_date',NULL),
+            IFF(PRODUCT_CODE IS NULL,'missing product_code',NULL),
+            IFF(BRANCH_CODE IS NULL,'missing branch_code',NULL),
+            IFF(BRANCH_IFSC IS NULL,'missing branch_ifsc',NULL),
+            IFF(CUSTOMER_ID IS NULL,'missing customer_id',NULL),
+            IFF(CUSTOMER_DOB IS NULL,'missing or invalid customer_dob',NULL),
+            IFF(CUSTOMER_ANNUAL_INCOME IS NULL,'missing or invalid customer_annual_income',NULL),
+            IFF(CUSTOMER_SINCE IS NULL,'missing or invalid customer_since',NULL),
+            IFF(SYS_INGESTED_AT IS NULL,'missing or invalid sys_ingested_at',NULL)
+        ) AS DATA_QUALITY_ERRORS,
+        ARRAY_CONSTRUCT_COMPACT(
+            IFF(AMOUNT < 0,'negative transaction amount',NULL),
+            IFF(AMOUNT = 0,'zero transaction amount',NULL),
+            IFF(DEBIT_CREDIT IS NOT NULL AND DEBIT_CREDIT NOT IN ('DEBIT','CREDIT'),'invalid debit_credit value',NULL),
+            IFF(FEE_AMOUNT < 0,'negative fee amount',NULL),
+            IFF(TAX_AMOUNT < 0,'negative tax amount',NULL),
+            IFF(BALANCE_AFTER < 0,'negative balance after transaction',NULL)
+        ) AS BUSINESS_ERRORS
+    FROM APBB_BANK.INTERMEDIATE.VW_CBS_CLEANED
+),
+final_errors AS (
+    SELECT *,ARRAY_CAT(DATA_QUALITY_ERRORS,BUSINESS_ERRORS) AS VALIDATION_ERRORS
+    FROM validated
 )
+SELECT
+    * EXCLUDE(DATA_QUALITY_ERRORS,BUSINESS_ERRORS,VALIDATION_ERRORS),
+    VALIDATION_ERRORS,
+    NULLIF(ARRAY_TO_STRING(VALIDATION_ERRORS,' | '),'') AS VALIDATION_ERROR,
+    ARRAY_SIZE(VALIDATION_ERRORS) AS SYS_VALIDATION_ERROR_COUNT,
+    IFF(ARRAY_SIZE(VALIDATION_ERRORS)=0,'VALID','INVALID') AS STATUS_RECORD,
+    '1.0' AS SYS_VALIDATION_RULE_VERSION,
+    'APBB_BANK' AS SYS_SOURCE_DATABASE,
+    'BRONZE' AS SYS_SOURCE_SCHEMA,
+    'CBS_TRANSACTION_WIDE' AS SYS_SOURCE_TABLE,
+    'VW_CBS_VALIDATION' AS SYS_VALIDATION_VIEW
+FROM final_errors;
 
-SELECT *,
-    NULLIF(ARRAY_TO_STRING(validation_errors,' | '),'') AS validation_error,
-    ARRAY_SIZE(validation_errors) AS sys_validation_error_count,
-    IFF(ARRAY_SIZE(validation_errors)=0,'valid','invalid') AS status_record,
-    '1.0' AS sys_validation_rule_version,
-    'APBB_BANK' AS sys_source_database,
-    'BRONZE' AS sys_source_schema,
-    'CBS_TRANSACTION_WIDE' AS sys_source_table,
-    'VW_CBS_VALIDATION' AS sys_validation_view
-FROM validated;
+-- 3. FRAUD RULE CONFIGURATION
+CREATE TABLE IF NOT EXISTS APBB_BANK.INTERMEDIATE.FRAUD_RULE_CONFIG (
+    RULE_ID VARCHAR(50),
+    RULE_NAME VARCHAR(100),
+    RULE_DESCRIPTION VARCHAR(500),
+    THRESHOLD_AMOUNT NUMBER(19,6),
+    IS_ACTIVE BOOLEAN DEFAULT TRUE,
+    CREATED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
+);
 
+-- 4. SAMPLE FRAUD RULE (100000 IS TESTING VALUE)
+MERGE INTO APBB_BANK.INTERMEDIATE.FRAUD_RULE_CONFIG T
+USING (
+    SELECT 'FR001' AS RULE_ID,
+           'HIGH_VALUE_TRANSACTION' AS RULE_NAME,
+           'Transaction exceeds configured threshold' AS RULE_DESCRIPTION,
+           100000 AS THRESHOLD_AMOUNT
+) S
+ON T.RULE_ID=S.RULE_ID
+WHEN NOT MATCHED THEN INSERT (
+    RULE_ID,RULE_NAME,RULE_DESCRIPTION,THRESHOLD_AMOUNT,IS_ACTIVE
+) VALUES (
+    S.RULE_ID,S.RULE_NAME,S.RULE_DESCRIPTION,S.THRESHOLD_AMOUNT,TRUE
+);
 
+-- 5. FRAUD DETECTION VIEW
+CREATE OR REPLACE VIEW APBB_BANK.INTERMEDIATE.VW_CBS_FRAUD_DETECTION AS
+SELECT
+    V.TRANSACTION_ID,
+    V.CUSTOMER_ID,
+    V.ACCOUNT_ID,
+    V.TRANSACTION_TS,
+    V.AMOUNT,
+    V.CURRENCY_CODE,
+    R.RULE_ID AS FRAUD_RULE_ID,
+    R.RULE_NAME AS ALERT_TYPE,
+    'Transaction amount exceeds configured threshold' AS ALERT_REASON,
+    'HIGH' AS RISK_LEVEL
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION V
+JOIN APBB_BANK.INTERMEDIATE.FRAUD_RULE_CONFIG R
+    ON V.AMOUNT>R.THRESHOLD_AMOUNT
+    AND R.IS_ACTIVE=TRUE
+WHERE V.STATUS_RECORD='VALID';
 
+-- 6. FRAUD ALERT TABLE
+CREATE TABLE IF NOT EXISTS APBB_BANK.INTERMEDIATE.CBS_FRAUD_ALERTS (
+    ALERT_ID VARCHAR(200),
+    TRANSACTION_ID VARCHAR(100),
+    CUSTOMER_ID VARCHAR(100),
+    ACCOUNT_ID VARCHAR(100),
+    FRAUD_RULE_ID VARCHAR(50),
+    ALERT_TYPE VARCHAR(100),
+    ALERT_REASON VARCHAR(500),
+    RISK_LEVEL VARCHAR(20),
+    ALERT_STATUS VARCHAR(30) DEFAULT 'OPEN',
+    SYS_CREATED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP(),
+    SYS_UPDATED_AT TIMESTAMP_NTZ
+);
 
+-- 7. FRAUD ALERT MERGE
+MERGE INTO APBB_BANK.INTERMEDIATE.CBS_FRAUD_ALERTS T
+USING (
+    SELECT
+        TRANSACTION_ID||'_'||FRAUD_RULE_ID AS ALERT_ID,
+        TRANSACTION_ID,CUSTOMER_ID,ACCOUNT_ID,
+        FRAUD_RULE_ID,ALERT_TYPE,ALERT_REASON,RISK_LEVEL
+    FROM APBB_BANK.INTERMEDIATE.VW_CBS_FRAUD_DETECTION
+) S
+ON T.ALERT_ID=S.ALERT_ID
+WHEN MATCHED THEN UPDATE SET
+    T.ALERT_REASON=S.ALERT_REASON,
+    T.RISK_LEVEL=S.RISK_LEVEL,
+    T.SYS_UPDATED_AT=CURRENT_TIMESTAMP()
+WHEN NOT MATCHED THEN INSERT (
+    ALERT_ID,TRANSACTION_ID,CUSTOMER_ID,ACCOUNT_ID,
+    FRAUD_RULE_ID,ALERT_TYPE,ALERT_REASON,RISK_LEVEL,
+    ALERT_STATUS,SYS_CREATED_AT
+) VALUES (
+    S.ALERT_ID,S.TRANSACTION_ID,S.CUSTOMER_ID,S.ACCOUNT_ID,
+    S.FRAUD_RULE_ID,S.ALERT_TYPE,S.ALERT_REASON,S.RISK_LEVEL,
+    'OPEN',CURRENT_TIMESTAMP()
+);
 
------------------------------------------------------------------------
------------
----------------------------------------------------------------------
--- 1. Check view exists
+-- 8. TESTING QUERIES
 SHOW VIEWS LIKE 'VW_CBS_VALIDATION'
 IN SCHEMA APBB_BANK.INTERMEDIATE;
 
--- 2. Check total records
-SELECT COUNT(*) AS intermediate_count
+SELECT COUNT(*) AS TOTAL_RECORDS
 FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION;
 
--- 3. Compare Bronze and Intermediate counts
-SELECT
-    (SELECT COUNT(*)
-     FROM APBB_BANK.BRONZE.CBS_TRANSACTION_WIDE) AS bronze_count,
-    (SELECT COUNT(*)
-     FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION) AS intermediate_count;
-
--- 4. Valid and Invalid records
-SELECT
-    status_record,
-    COUNT(*) AS total_records
+SELECT STATUS_RECORD,COUNT(*) AS TOTAL_RECORDS
 FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
-GROUP BY status_record;
+GROUP BY STATUS_RECORD;
 
--- 5. Validation error breakdown
-SELECT
-    validation_error,
-    COUNT(*) AS total_records
+SELECT TRANSACTION_ID,TRANSACTION_TS,AMOUNT,ACCOUNT_ID,
+       VALIDATION_ERROR,SYS_VALIDATION_ERROR_COUNT
 FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
-WHERE status_record = 'invalid'
-GROUP BY validation_error
-ORDER BY total_records DESC;
+WHERE STATUS_RECORD='INVALID'
+LIMIT 50;
 
--- 6. Check invalid records
-SELECT
-    transaction_id,
-    transaction_ts,
-    amount,
-    debit_credit,
-    status,
-    account_id,
-    validation_error
-FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
-WHERE status_record = 'invalid'
-LIMIT 20;
-
--- 7. Check duplicate transaction IDs
-SELECT
-    transaction_id,
-    COUNT(*) AS total_records
-FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
-GROUP BY transaction_id
-HAVING COUNT(*) > 1
-ORDER BY total_records DESC;
+SELECT *
+FROM APBB_BANK.INTERMEDIATE.CBS_FRAUD_ALERTS
+ORDER BY SYS_CREATED_AT DESC;
