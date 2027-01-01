@@ -116,7 +116,6 @@ CREATE or replace TABLE APBB_BANK.LANDING.LOAN_INSTALLMENT_WIDE (
 --========================================================
 --4. create table ---
 =========================================================
-
 CREATE or replace  TABLE APBB_BANK.LANDING.CBS_TRANSACTION_WIDE (
     transaction_id VARCHAR(32),
     transaction_ts TIMESTAMP_NTZ(0),

@@ -1,46 +1,239 @@
--- Suspend Parent Task
+/* ============================================================
+   STEP 1: SUSPEND PARENT TASK
+   ============================================================ */
+
 ALTER TASK APBB_BANK.GOLD.TSK_CBS SUSPEND;
 
--- Create Quarantine Stream
-CREATE OR REPLACE STREAM APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE
+
+/* ============================================================
+   STEP 2: CREATE QUARANTINE STREAM
+   ============================================================ */
+
+CREATE OR REPLACE STREAM
+    APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE
+
 ON VIEW APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
-APPEND_ONLY = TRUE SHOW_INITIAL_ROWS = TRUE;
 
--- Create Quarantine Task
-CREATE OR REPLACE TASK APBB_BANK.GOLD.TSK_CBS_QUARANTINE
+APPEND_ONLY = TRUE
+SHOW_INITIAL_ROWS = TRUE;
+
+
+/* ============================================================
+   STEP 3: CREATE QUARANTINE TASK
+   ============================================================ */
+
+CREATE OR REPLACE TASK
+    APBB_BANK.GOLD.TSK_CBS_QUARANTINE
+
 WAREHOUSE = COMPUTE_WH
+
 AFTER APBB_BANK.GOLD.TSK_CBS
-WHEN SYSTEM$STREAM_HAS_DATA('APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE')
+
+WHEN SYSTEM$STREAM_HAS_DATA(
+    'APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE'
+)
+
 AS
-MERGE INTO APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE T
-USING (
-SELECT *, CURRENT_TIMESTAMP() AS quarantine_processed_at
-FROM APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE
-WHERE status_record = 'invalid'
-QUALIFY ROW_NUMBER() OVER (
-PARTITION BY COALESCE(sys_record_hash, METADATA$ROW_ID)
-ORDER BY sys_ingested_at DESC NULLS LAST) = 1
+
+MERGE INTO
+    APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE T
+
+USING
+(
+    SELECT
+        S.*,
+
+        /* Stream Metadata */
+        METADATA$ACTION
+            AS STREAM_ACTION,
+
+        METADATA$ISUPDATE
+            AS STREAM_ISUPDATE,
+
+        METADATA$ROW_ID
+            AS STREAM_ROW_ID,
+
+        /* Quarantine Processing Metadata */
+        CURRENT_TIMESTAMP()
+            AS QUARANTINE_PROCESSED_AT,
+
+        /* Manual Reprocessing Columns */
+        'PENDING'
+            AS REPROCESS_STATUS,
+
+        NULL::VARCHAR(64)
+            AS REPROCESS_BATCH_ID
+
+    FROM APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE S
+
+    WHERE LOWER(S.STATUS_RECORD) = 'invalid'
+      AND METADATA$ACTION = 'INSERT'
+
+    QUALIFY ROW_NUMBER() OVER
+    (
+        PARTITION BY METADATA$ROW_ID
+        ORDER BY S.SYS_INGESTED_AT DESC NULLS LAST
+    ) = 1
+
 ) S
-ON COALESCE(T.sys_record_hash, T.METADATA$ROW_ID) =
-COALESCE(S.sys_record_hash, S.METADATA$ROW_ID)
-WHEN NOT MATCHED THEN INSERT ALL BY NAME;
 
--- Resume Quarantine Task
-ALTER TASK APBB_BANK.GOLD.TSK_CBS_QUARANTINE RESUME;
+ON T.STREAM_ROW_ID = S.STREAM_ROW_ID
 
--- Resume Parent Task
-ALTER TASK APBB_BANK.GOLD.TSK_CBS RESUME;
+WHEN NOT MATCHED THEN
+
+    INSERT ALL BY NAME;
 
 
---========================================
----to check the data and copare
---=======================================
+/* ============================================================
+   STEP 4: RESUME QUARANTINE TASK
+   ============================================================ */
 
-SELECT transaction_id,
-original_record:TRANSACTION_TS::STRING AS original_transaction_ts, transaction_ts,
-original_record:AMOUNT::STRING AS original_amount, amount,
-original_record:DEBIT_CREDIT::STRING AS original_debit_credit, debit_credit,
-original_record:STATUS::STRING AS original_status, status,
-original_record:ACCOUNT_ID::STRING AS original_account_id, account_id,
-validation_error, sys_validation_error_count, status_record
-FROM APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE;
+ALTER TASK
+    APBB_BANK.GOLD.TSK_CBS_QUARANTINE
+RESUME;
+
+
+/* ============================================================
+   STEP 5: RESUME PARENT TASK
+   ============================================================ */
+
+ALTER TASK
+    APBB_BANK.GOLD.TSK_CBS
+RESUME;
+
+
+/* ============================================================
+   STEP 6: VERIFY TASK STATUS
+   ============================================================ */
+
+SHOW TASKS LIKE 'TSK_CBS_QUARANTINE'
+IN SCHEMA APBB_BANK.GOLD;
+
+
+/* ============================================================
+   STEP 7: VERIFY QUARANTINE DATA
+   ============================================================ */
+
+SELECT
+    TRANSACTION_ID,
+
+    ORIGINAL_RECORD:TRANSACTION_TS::STRING
+        AS ORIGINAL_TRANSACTION_TS,
+    TRANSACTION_TS,
+
+    ORIGINAL_RECORD:VALUE_DATE::STRING
+        AS ORIGINAL_VALUE_DATE,
+    VALUE_DATE,
+
+    ORIGINAL_RECORD:AMOUNT::STRING
+        AS ORIGINAL_AMOUNT,
+    AMOUNT,
+
+    ORIGINAL_RECORD:DEBIT_CREDIT::STRING
+        AS ORIGINAL_DEBIT_CREDIT,
+    DEBIT_CREDIT,
+
+    ORIGINAL_RECORD:STATUS::STRING
+        AS ORIGINAL_STATUS,
+    STATUS,
+
+    ORIGINAL_RECORD:ACCOUNT_ID::STRING
+        AS ORIGINAL_ACCOUNT_ID,
+    ACCOUNT_ID,
+
+    VALIDATION_ERROR,
+    SYS_VALIDATION_ERROR_COUNT,
+    STATUS_RECORD,
+
+    /* Stream Metadata */
+    STREAM_ACTION,
+    STREAM_ISUPDATE,
+    STREAM_ROW_ID,
+
+    /* Quarantine Processing */
+    QUARANTINE_PROCESSED_AT,
+
+    /* Reprocessing Metadata */
+    REPROCESS_STATUS,
+    REPROCESS_BATCH_ID
+
+FROM APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE
+
+ORDER BY QUARANTINE_PROCESSED_AT DESC;
+
+
+/* ============================================================
+   STEP 8: VALIDATE QUARANTINE RECORD COUNTS
+   ============================================================ */
+
+SELECT
+    STATUS_RECORD,
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE
+
+GROUP BY STATUS_RECORD;
+
+
+/* ============================================================
+   STEP 9: VALIDATE STREAM METADATA
+   ============================================================ */
+
+SELECT
+    STREAM_ACTION,
+    STREAM_ISUPDATE,
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE
+
+GROUP BY
+    STREAM_ACTION,
+    STREAM_ISUPDATE;
+
+
+/* ============================================================
+   STEP 10: VALIDATE REPROCESSING STATUS
+   ============================================================ */
+
+SELECT
+    REPROCESS_STATUS,
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM APBB_BANK.QURANTINE.CBS_TRANSACTION_QUARANTINE
+
+GROUP BY REPROCESS_STATUS;
+
+
+/* ============================================================
+   STEP 11: CHECK TASK EXECUTION HISTORY
+   ============================================================ */
+
+SELECT
+    NAME,
+    STATE,
+    SCHEDULED_TIME,
+    QUERY_START_TIME,
+    COMPLETED_TIME,
+    ERROR_CODE,
+    ERROR_MESSAGE
+
+FROM TABLE
+(
+    APBB_BANK.INFORMATION_SCHEMA.TASK_HISTORY
+    (
+        TASK_NAME => 'TSK_CBS_QUARANTINE',
+        RESULT_LIMIT => 20
+    )
+)
+
+ORDER BY SCHEDULED_TIME DESC;
+
+
+/* ============================================================
+   STEP 12: CHECK STREAM PENDING DATA
+   ============================================================ */
+
+SELECT
+    SYSTEM$STREAM_HAS_DATA(
+        'APBB_BANK.INTERMEDIATE.STR_CBS_QUARANTINE'
+    ) AS STREAM_HAS_DATA;

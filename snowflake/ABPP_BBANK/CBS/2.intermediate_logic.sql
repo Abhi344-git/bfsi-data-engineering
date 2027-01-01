@@ -103,3 +103,63 @@ SELECT *,
     'CBS_TRANSACTION_WIDE' AS sys_source_table,
     'VW_CBS_VALIDATION' AS sys_validation_view
 FROM validated;
+
+
+
+
+
+-----------------------------------------------------------------------
+-----------
+---------------------------------------------------------------------
+-- 1. Check view exists
+SHOW VIEWS LIKE 'VW_CBS_VALIDATION'
+IN SCHEMA APBB_BANK.INTERMEDIATE;
+
+-- 2. Check total records
+SELECT COUNT(*) AS intermediate_count
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION;
+
+-- 3. Compare Bronze and Intermediate counts
+SELECT
+    (SELECT COUNT(*)
+     FROM APBB_BANK.BRONZE.CBS_TRANSACTION_WIDE) AS bronze_count,
+    (SELECT COUNT(*)
+     FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION) AS intermediate_count;
+
+-- 4. Valid and Invalid records
+SELECT
+    status_record,
+    COUNT(*) AS total_records
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
+GROUP BY status_record;
+
+-- 5. Validation error breakdown
+SELECT
+    validation_error,
+    COUNT(*) AS total_records
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
+WHERE status_record = 'invalid'
+GROUP BY validation_error
+ORDER BY total_records DESC;
+
+-- 6. Check invalid records
+SELECT
+    transaction_id,
+    transaction_ts,
+    amount,
+    debit_credit,
+    status,
+    account_id,
+    validation_error
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
+WHERE status_record = 'invalid'
+LIMIT 20;
+
+-- 7. Check duplicate transaction IDs
+SELECT
+    transaction_id,
+    COUNT(*) AS total_records
+FROM APBB_BANK.INTERMEDIATE.VW_CBS_VALIDATION
+GROUP BY transaction_id
+HAVING COUNT(*) > 1
+ORDER BY total_records DESC;
