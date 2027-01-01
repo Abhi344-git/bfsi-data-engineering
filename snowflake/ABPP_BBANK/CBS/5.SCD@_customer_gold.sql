@@ -1,161 +1,248 @@
--- 1. Suspend Root Task
+-- ============================================
+-- CUSTOMER SCD TYPE 2 PIPELINE
+-- ============================================
+
+-- STEP 1: SUSPEND ROOT TASK
+
 ALTER TASK APBB_BANK.GOLD.TSK_CBS SUSPEND;
 
--- 2. Create Customer Stream
-CREATE STREAM IF NOT EXISTS APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2
+
+-- STEP 2: CREATE CUSTOMER STREAM
+
+CREATE OR REPLACE STREAM APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2
 ON TABLE APBB_BANK.SILVER.CBS_TRANSACTION_WIDE_SIL
 SHOW_INITIAL_ROWS = TRUE;
 
--- 3. Create SCD2 Task
+
+-- STEP 3: CREATE SCD2 TASK
+
 CREATE OR REPLACE TASK APBB_BANK.GOLD.TSK_DIM_CUSTOMER_SCD2
 WAREHOUSE = COMPUTE_WH
 AFTER APBB_BANK.GOLD.TSK_CBS_SILVER
-WHEN SYSTEM$STREAM_HAS_DATA('APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2')
+WHEN SYSTEM$STREAM_HAS_DATA(
+    'APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2'
+)
 AS
-MERGE INTO APBB_BANK.GOLD.DIM_CUSTOMER_SCD2 AS TARGET
+MERGE INTO APBB_BANK.GOLD.DIM_CUSTOMER_SCD2 T
 USING (
-WITH SOURCE_CUSTOMER AS (
-SELECT *,
-transaction_ts::TIMESTAMP_NTZ(3) AS effective_from,
-MD5(TO_JSON(ARRAY_CONSTRUCT(
-customer_name, customer_gender, customer_dob,
-customer_pan_masked, customer_occupation,
-customer_annual_income, customer_segment,
-customer_risk_rating, customer_kyc_status,
-customer_mobile, customer_email,
-customer_address_line1, customer_city,
-customer_state, customer_postal_code, customer_since
-))) AS attr_hash,
-METADATA$ACTION AS STREAM_ACTION,
-METADATA$ISUPDATE AS STREAM_ISUPDATE,
-METADATA$ROW_ID AS STREAM_ROW_ID
-FROM APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2
-WHERE METADATA$ACTION = 'INSERT'
-AND customer_id IS NOT NULL
-AND transaction_ts IS NOT NULL
-QUALIFY ROW_NUMBER() OVER (
-PARTITION BY customer_id, transaction_ts::TIMESTAMP_NTZ(3)
-ORDER BY sys_ingested_at DESC NULLS LAST, transaction_id DESC
-) = 1
-),
-CURRENT_CUSTOMER AS (
-SELECT customer_id, customer_sk, valid_from, attr_hash
-FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2
-WHERE is_active = TRUE
-),
-CUSTOMER_TIMELINE AS (
-SELECT customer_id, valid_from AS effective_from,
-attr_hash, FALSE AS is_source
-FROM CURRENT_CUSTOMER
-UNION ALL
-SELECT customer_id, effective_from, attr_hash, TRUE
-FROM SOURCE_CUSTOMER
-WHERE effective_from > '1900-01-01'::TIMESTAMP_NTZ
-AND (customer_id, effective_from) NOT IN (
-SELECT customer_id, valid_from FROM CURRENT_CUSTOMER
-)
-),
-CHANGED_CUSTOMER AS (
-SELECT *
-FROM (
-SELECT *,
-LAG(attr_hash) OVER (
-PARTITION BY customer_id ORDER BY effective_from
-) AS previous_hash
-FROM CUSTOMER_TIMELINE
-)
-WHERE is_source = TRUE
-AND attr_hash IS DISTINCT FROM previous_hash
-),
-CUSTOMER_HISTORY AS (
-SELECT SOURCE_CUSTOMER.*,
-LEAD(CHANGED_CUSTOMER.effective_from) OVER (
-PARTITION BY CHANGED_CUSTOMER.customer_id
-ORDER BY CHANGED_CUSTOMER.effective_from
-) AS next_valid_from
-FROM CHANGED_CUSTOMER
-JOIN SOURCE_CUSTOMER
-ON SOURCE_CUSTOMER.customer_id = CHANGED_CUSTOMER.customer_id
-AND SOURCE_CUSTOMER.effective_from = CHANGED_CUSTOMER.effective_from
-),
-MERGE_SOURCE AS (
-SELECT CUSTOMER_HISTORY.*,
-CURRENT_CUSTOMER.customer_sk AS merge_key,
-'UPDATE' AS merge_action
-FROM CUSTOMER_HISTORY
-JOIN CURRENT_CUSTOMER
-ON CUSTOMER_HISTORY.customer_id = CURRENT_CUSTOMER.customer_id
-QUALIFY ROW_NUMBER() OVER (
-PARTITION BY CUSTOMER_HISTORY.customer_id
-ORDER BY CUSTOMER_HISTORY.effective_from
-) = 1
+    WITH SOURCE_CUSTOMER AS (
+        SELECT
+            CUSTOMER_ID,
+            CUSTOMER_NAME,
+            CUSTOMER_GENDER,
+            CUSTOMER_DOB,
+            CUSTOMER_PAN_MASKED,
+            CUSTOMER_OCCUPATION,
+            CUSTOMER_ANNUAL_INCOME,
+            CUSTOMER_SEGMENT,
+            CUSTOMER_RISK_RATING,
+            CUSTOMER_KYC_STATUS,
+            CUSTOMER_MOBILE,
+            CUSTOMER_EMAIL,
+            CUSTOMER_ADDRESS_LINE1,
+            CUSTOMER_CITY,
+            CUSTOMER_STATE,
+            CUSTOMER_POSTAL_CODE,
+            CUSTOMER_SINCE,
+            TRANSACTION_TS AS EFFECTIVE_FROM,
+            MD5(TO_JSON(ARRAY_CONSTRUCT(
+                CUSTOMER_NAME,
+                CUSTOMER_GENDER,
+                CUSTOMER_DOB,
+                CUSTOMER_PAN_MASKED,
+                CUSTOMER_OCCUPATION,
+                CUSTOMER_ANNUAL_INCOME,
+                CUSTOMER_SEGMENT,
+                CUSTOMER_RISK_RATING,
+                CUSTOMER_KYC_STATUS,
+                CUSTOMER_MOBILE,
+                CUSTOMER_EMAIL,
+                CUSTOMER_ADDRESS_LINE1,
+                CUSTOMER_CITY,
+                CUSTOMER_STATE,
+                CUSTOMER_POSTAL_CODE,
+                CUSTOMER_SINCE
+            ))) AS ATTR_HASH,
+            METADATA$ACTION AS STREAM_ACTION,
+            METADATA$ISUPDATE AS STREAM_ISUPDATE,
+            METADATA$ROW_ID AS STREAM_ROW_ID,
+            SYS_BATCH_ID,
+            SYS_SOURCE_SYSTEM,
+            SYS_INGESTED_AT
+        FROM APBB_BANK.GOLD.STM_CBS_CUSTOMER_SCD2
+        WHERE METADATA$ACTION = 'INSERT'
+          AND CUSTOMER_ID IS NOT NULL
+          AND TRANSACTION_TS IS NOT NULL
+        QUALIFY ROW_NUMBER() OVER (
+            PARTITION BY CUSTOMER_ID
+            ORDER BY SYS_INGESTED_AT DESC NULLS LAST,
+                     TRANSACTION_TS DESC,
+                     TRANSACTION_ID DESC
+        ) = 1
+    ),
+    CURRENT_CUSTOMER AS (
+        SELECT CUSTOMER_ID, CUSTOMER_SK, ATTR_HASH
+        FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2
+        WHERE IS_ACTIVE = TRUE
+    ),
+    CHANGED_CUSTOMER AS (
+        SELECT S.*, C.CUSTOMER_SK AS CURRENT_CUSTOMER_SK
+        FROM SOURCE_CUSTOMER S
+        LEFT JOIN CURRENT_CUSTOMER C
+            ON S.CUSTOMER_ID = C.CUSTOMER_ID
+        WHERE C.CUSTOMER_SK IS NULL
+           OR S.ATTR_HASH IS DISTINCT FROM C.ATTR_HASH
+    ),
+    MERGE_SOURCE AS (
+        SELECT
+            C.*,
+            C.CURRENT_CUSTOMER_SK AS MERGE_KEY,
+            'UPDATE' AS MERGE_ACTION
+        FROM CHANGED_CUSTOMER C
+        WHERE C.CURRENT_CUSTOMER_SK IS NOT NULL
 
-UNION ALL
+        UNION ALL
 
-SELECT CUSTOMER_HISTORY.*,
-SHA2(CONCAT_WS('|', CUSTOMER_HISTORY.customer_id,
-CUSTOMER_HISTORY.attr_hash,
-TO_VARCHAR(CUSTOMER_HISTORY.effective_from)), 256),
-'INSERT'
-FROM CUSTOMER_HISTORY
-)
-SELECT * FROM MERGE_SOURCE
-) AS SOURCE
-ON TARGET.customer_sk = SOURCE.merge_key
+        SELECT
+            C.*,
+            SHA2(CONCAT_WS('|',
+                C.CUSTOMER_ID,
+                C.ATTR_HASH,
+                TO_VARCHAR(C.EFFECTIVE_FROM)
+            ), 256) AS MERGE_KEY,
+            'INSERT' AS MERGE_ACTION
+        FROM CHANGED_CUSTOMER C
+    )
+    SELECT * FROM MERGE_SOURCE
+) S
+ON T.CUSTOMER_SK = S.MERGE_KEY
 
--- 4. Close Previous Version
-WHEN MATCHED AND SOURCE.merge_action = 'UPDATE'
-AND TARGET.is_active = TRUE
+WHEN MATCHED AND S.MERGE_ACTION = 'UPDATE'
 THEN UPDATE SET
-TARGET.valid_to = SOURCE.effective_from,
-TARGET.is_active = FALSE,
-TARGET.sys_updated_at = CURRENT_TIMESTAMP()::TIMESTAMP_NTZ(3)
+    T.VALID_TO = S.EFFECTIVE_FROM,
+    T.IS_ACTIVE = FALSE,
+    T.SYS_UPDATED_AT = CURRENT_TIMESTAMP()::TIMESTAMP_NTZ(3)
 
--- 5. Insert New Version
-WHEN NOT MATCHED AND SOURCE.merge_action = 'INSERT'
+WHEN NOT MATCHED AND S.MERGE_ACTION = 'INSERT'
 THEN INSERT (
-customer_sk, customer_id, customer_name, customer_gender,
-customer_dob, customer_pan_masked, customer_occupation,
-customer_annual_income, customer_segment, customer_risk_rating,
-customer_kyc_status, customer_mobile, customer_email,
-customer_address_line1, customer_city, customer_state,
-customer_postal_code, customer_since, attr_hash,
-valid_from, valid_to, is_active,
-STREAM_ACTION, STREAM_ISUPDATE, STREAM_ROW_ID,
-sys_batch_id, sys_source_system, sys_ingested_at, sys_updated_at
+    CUSTOMER_SK,
+    CUSTOMER_ID,
+    CUSTOMER_NAME,
+    CUSTOMER_GENDER,
+    CUSTOMER_DOB,
+    CUSTOMER_PAN_MASKED,
+    CUSTOMER_OCCUPATION,
+    CUSTOMER_ANNUAL_INCOME,
+    CUSTOMER_SEGMENT,
+    CUSTOMER_RISK_RATING,
+    CUSTOMER_KYC_STATUS,
+    CUSTOMER_MOBILE,
+    CUSTOMER_EMAIL,
+    CUSTOMER_ADDRESS_LINE1,
+    CUSTOMER_CITY,
+    CUSTOMER_STATE,
+    CUSTOMER_POSTAL_CODE,
+    CUSTOMER_SINCE,
+    ATTR_HASH,
+    VALID_FROM,
+    VALID_TO,
+    IS_ACTIVE,
+    METADATA$ACTION,
+    METADATA$ISUPDATE,
+    METADATA$ROW_ID,
+    SYS_BATCH_ID,
+    SYS_SOURCE_SYSTEM,
+    SYS_INGESTED_AT,
+    SYS_UPDATED_AT
 )
 VALUES (
-SOURCE.merge_key, SOURCE.customer_id, SOURCE.customer_name,
-SOURCE.customer_gender, SOURCE.customer_dob,
-SOURCE.customer_pan_masked, SOURCE.customer_occupation,
-SOURCE.customer_annual_income, SOURCE.customer_segment,
-SOURCE.customer_risk_rating, SOURCE.customer_kyc_status,
-SOURCE.customer_mobile, SOURCE.customer_email,
-SOURCE.customer_address_line1, SOURCE.customer_city,
-SOURCE.customer_state, SOURCE.customer_postal_code,
-SOURCE.customer_since, SOURCE.attr_hash,
-SOURCE.effective_from,
-COALESCE(SOURCE.next_valid_from,
-'9999-12-31 23:59:59.999'::TIMESTAMP_NTZ(3)),
-SOURCE.next_valid_from IS NULL,
-SOURCE.STREAM_ACTION, SOURCE.STREAM_ISUPDATE,
-SOURCE.STREAM_ROW_ID, SOURCE.sys_batch_id,
-SOURCE.sys_source_system, SOURCE.sys_ingested_at,
-CURRENT_TIMESTAMP()::TIMESTAMP_NTZ(3)
+    S.MERGE_KEY,
+    S.CUSTOMER_ID,
+    S.CUSTOMER_NAME,
+    S.CUSTOMER_GENDER,
+    S.CUSTOMER_DOB,
+    S.CUSTOMER_PAN_MASKED,
+    S.CUSTOMER_OCCUPATION,
+    S.CUSTOMER_ANNUAL_INCOME,
+    S.CUSTOMER_SEGMENT,
+    S.CUSTOMER_RISK_RATING,
+    S.CUSTOMER_KYC_STATUS,
+    S.CUSTOMER_MOBILE,
+    S.CUSTOMER_EMAIL,
+    S.CUSTOMER_ADDRESS_LINE1,
+    S.CUSTOMER_CITY,
+    S.CUSTOMER_STATE,
+    S.CUSTOMER_POSTAL_CODE,
+    S.CUSTOMER_SINCE,
+    S.ATTR_HASH,
+    S.EFFECTIVE_FROM,
+    '9999-12-31 23:59:59.999'::TIMESTAMP_NTZ(3),
+    TRUE,
+    S.STREAM_ACTION,
+    S.STREAM_ISUPDATE,
+    S.STREAM_ROW_ID,
+    S.SYS_BATCH_ID,
+    S.SYS_SOURCE_SYSTEM,
+    S.SYS_INGESTED_AT,
+    CURRENT_TIMESTAMP()::TIMESTAMP_NTZ(3)
 );
 
--- 6. Resume Root Task
+
+-- STEP 4: RESUME TASKS
+
+ALTER TASK APBB_BANK.GOLD.TSK_DIM_CUSTOMER_SCD2 RESUME;
+ALTER TASK APBB_BANK.GOLD.TSK_CBS_SILVER RESUME;
 ALTER TASK APBB_BANK.GOLD.TSK_CBS RESUME;
 
--- 7. Validate SCD2
-SELECT customer_id, customer_name, customer_sk,
-valid_from, valid_to, is_active
-FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2
-ORDER BY customer_id, valid_from;
 
--- 8. Check Duplicate Active Records
-SELECT customer_id, COUNT(*) AS active_count
+-- STEP 5: VERIFY SCD2 DATA
+
+SELECT
+    CUSTOMER_ID,
+    CUSTOMER_NAME,
+    CUSTOMER_SK,
+    ATTR_HASH,
+    VALID_FROM,
+    VALID_TO,
+    IS_ACTIVE
 FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2
-WHERE is_active = TRUE
-GROUP BY customer_id
+ORDER BY CUSTOMER_ID, VALID_FROM;
+
+
+-- STEP 6: CHECK DUPLICATE ACTIVE CUSTOMERS
+
+SELECT
+    CUSTOMER_ID,
+    COUNT(*) AS ACTIVE_COUNT
+FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2
+WHERE IS_ACTIVE = TRUE
+GROUP BY CUSTOMER_ID
 HAVING COUNT(*) > 1;
+
+
+-- STEP 7: CHECK TOTAL RECORDS
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+    COUNT(DISTINCT CUSTOMER_ID) AS TOTAL_CUSTOMERS,
+    COUNT_IF(IS_ACTIVE = TRUE) AS ACTIVE_RECORDS,
+    COUNT_IF(IS_ACTIVE = FALSE) AS HISTORICAL_RECORDS
+FROM APBB_BANK.GOLD.DIM_CUSTOMER_SCD2;
+
+
+-- STEP 8: CHECK TASK HISTORY
+
+SELECT
+    NAME,
+    STATE,
+    SCHEDULED_TIME,
+    COMPLETED_TIME,
+    ERROR_CODE,
+    ERROR_MESSAGE
+FROM TABLE(
+    APBB_BANK.INFORMATION_SCHEMA.TASK_HISTORY(
+        TASK_NAME => 'TSK_DIM_CUSTOMER_SCD2',
+        RESULT_LIMIT => 20
+    )
+)
+ORDER BY SCHEDULED_TIME DESC;

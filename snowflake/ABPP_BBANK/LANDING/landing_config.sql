@@ -19,7 +19,7 @@ GRANT USAGE ON INTEGRATION SI_APBB_ADLS TO ROLE dev_role;
 USE ROLE dev_role;
 USE WAREHOUSE WH_DE;
 USE ROLE ACCOUNTADMIN;
-=====================================================================
+--=====================================================================
 -- STEP 1: Storage Integration
 -- Run as ACCOUNTADMIN
 -- =====================================================================
@@ -28,11 +28,11 @@ CREATE or replace STORAGE INTEGRATION SI_APBB_ADLS
     STORAGE_PROVIDER = 'AZURE'
     ENABLED = TRUE
     AZURE_TENANT_ID = '7d721377-582d-4f5f-b66c-ed8285181221'
-STORAGE_ALLOWED_LOCATIONS = ('azure://azurestorage43.blob.core.windows.net/abhi-dev/');
+STORAGE_ALLOWED_LOCATIONS = ('azure://azurestorage43.blob.core.windows.net/abhi-dev/abhi-dev/bfsi');
 
 DESC STORAGE INTEGRATION SI_APBB_ADLS;
 
-=====================================================================
+--=====================================================================
 -- STEP 2: Notification Integration
 -- Azure Storage Queue aur Snowpipe auto-ingest ke liye
 -- =====================================================================
@@ -46,28 +46,34 @@ CREATE or replace NOTIFICATION INTEGRATION NI_APBB_ADLS
 
 DESC NOTIFICATION INTEGRATION NI_APBB_ADLS;
 
-=====================================================================
+--=====================================================================
 -- STEP 3: Landing Schema aur CSV File Format
 -- =====================================================================
 
 CREATE SCHEMA IF NOT EXISTS APBB_BANK.LANDING;
 
-CREATE or replace FILE FORMAT APBB_BANK.LANDING.FORMAT_CSV_HEADER
-    TYPE = CSV
-    PARSE_HEADER = TRUE
-    FIELD_DELIMITER = ','
-    FIELD_OPTIONALLY_ENCLOSED_BY = '"'
-    NULL_IF = ('', 'NULL', 'null')
-    EMPTY_FIELD_AS_NULL = TRUE
-    TRIM_SPACE = TRUE
-    ERROR_ON_COLUMN_COUNT_MISMATCH = FALSE;
+CREATE OR REPLACE FILE FORMAT APBB_BANK.LANDING.FORMAT_CSV_TEST
+TYPE=CSV
+FIELD_DELIMITER=','
+PARSE_HEADER=FALSE
+SKIP_HEADER=1
+FIELD_OPTIONALLY_ENCLOSED_BY='"'
+ERROR_ON_COLUMN_COUNT_MISMATCH=FALSE;
 
-=====================================================================
+
+
+LIST @APBB_BANK.LANDING.STG_ADLS_BFSI/cbs_transaction_wide/2026/12/30/;
+
+SELECT $1,$2,$3,METADATA$FILENAME
+FROM @APBB_BANK.LANDING.STG_ADLS_BFSI/cbs_transaction_wide/2026/12/30/
+(FILE_FORMAT=>'APBB_BANK.LANDING.FORMAT_CSV_TEST')
+LIMIT 10;
+--=====================================================================
 -- STEP 4: External Stage
 -- =====================================================================
 
 CREATE or replace STAGE APBB_BANK.LANDING.STG_ADLS_BFSI
-    URL = 'azure://azurestorage43.blob.core.windows.net/abhi-dev/bfsi/'
+    URL = 'azure://azurestorage43.blob.core.windows.net/abhi-dev/abhi-dev/bfsi'
     STORAGE_INTEGRATION = SI_APBB_ADLS
     FILE_FORMAT = APBB_BANK.LANDING.FORMAT_CSV_HEADER;
 
@@ -225,3 +231,19 @@ SELECT
     JSON_EXTRACT_PATH_TEXT(STATUS, 'lastIngestedTimestamp') AS LAST_INGESTED,
     JSON_EXTRACT_PATH_TEXT(STATUS, 'lastReceivedMessageTimestamp') AS LAST_MESSAGE
 FROM PIPE_STATUS;
+
+
+--------------------------------------------------------------------------------------
+----
+-----------------------------------------------------------------------------------------
+
+SELECT PARSE_JSON(SYSTEM$PIPE_STATUS(
+'APBB_BANK.LANDING.PIPE_CBS_TRANSACTION'));
+
+SELECT FILE_NAME,STATUS,ROW_PARSED,ROW_COUNT,
+ERROR_COUNT,FIRST_ERROR_MESSAGE,LAST_LOAD_TIME
+FROM TABLE(APBB_BANK.INFORMATION_SCHEMA.COPY_HISTORY(
+TABLE_NAME=>'APBB_BANK.LANDING.CBS_TRANSACTION_WIDE',
+START_TIME=>DATEADD('DAY',-1,CURRENT_TIMESTAMP())
+))
+ORDER BY LAST_LOAD_TIME DESC;
